@@ -1,0 +1,62 @@
+from datetime import datetime, timedelta
+from sqlalchemy.orm import Session
+from app.models.company import StockMetric
+import numpy as np
+
+class StockAnalyst:
+    def __init__(self, db: Session):
+        self.db = db
+        
+    def predict_short_term(self, ticker: str):
+        """Simple prediction based on momentum"""
+        metrics = self.db.query(StockMetric).filter(
+            StockMetric.ticker == ticker
+        ).order_by(StockMetric.date.desc()).limit(14).all()
+        
+        if len(metrics) < 7:
+            return {"signal": "NEUTRAL", "reason": "Insufficient data"}
+        
+        # Calculate 7-day moving average of deals
+        recent_deals = [m.deal_count for m in metrics[:7]]
+        older_deals = [m.deal_count for m in metrics[7:14]]
+        
+        recent_avg = np.mean(recent_deals)
+        older_avg = np.mean(older_deals)
+        
+        if recent_avg > older_avg * 1.2:
+            signal = "BUY"
+            reason = f"Deal volume increased {((recent_avg/older_avg)-1)*100:.1f}% in last 7 days"
+        elif recent_avg < older_avg * 0.8:
+            signal = "SELL"
+            reason = f"Deal volume decreased {((1-recent_avg/older_avg))*100:.1f}% in last 7 days"
+        else:
+            signal = "HOLD"
+            reason = "Deal volume stable"
+            
+        return {
+            "ticker": ticker,
+            "signal": signal,
+            "reason": reason,
+            "confidence": min(0.9, len(metrics) / 30),
+            "timestamp": datetime.now().isoformat()
+        }
+    
+    def get_watchlist(self):
+        """Generate watchlist of promising companies"""
+        # Get top 5 by recent volume
+        top_volume = self.db.query(StockMetric).filter(
+            StockMetric.date >= datetime.now() - timedelta(days=7)
+        ).order_by(StockMetric.volume.desc()).limit(5).all()
+        
+        watchlist = []
+        for metric in top_volume:
+            prediction = self.predict_short_term(metric.ticker)
+            if prediction['signal'] in ['BUY', 'HOLD']:
+                watchlist.append({
+                    "ticker": metric.ticker,
+                    "volume": metric.volume,
+                    "signal": prediction['signal'],
+                    "reason": prediction['reason']
+                })
+        
+        return watchli
